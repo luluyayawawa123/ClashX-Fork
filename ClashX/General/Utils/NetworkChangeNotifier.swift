@@ -198,4 +198,8 @@ class NetworkChangeNotifier {
         }
         return allowIPV6 ? ipv6 : nil
     }
+
+    static func getCurrentSSID() -> String? {
+        return CWWiFiClient.shared().interface()?.ssid()
+    }
 }

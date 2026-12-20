@@ -8,8 +8,8 @@ post_install do |installer|
           config.build_settings['SWIFT_VERSION'] = '5'
         end
       end
-      if config.build_settings['MACOSX_DEPLOYMENT_TARGET'] == '' || Gem::Version.new(config.build_settings['MACOSX_DEPLOYMENT_TARGET']) < Gem::Version.new("10.14")
-        config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '10.14'
+      if config.build_settings['MACOSX_DEPLOYMENT_TARGET'] == '' || Gem::Version.new(config.build_settings['MACOSX_DEPLOYMENT_TARGET']) < Gem::Version.new("10.13")
+        config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '10.13'
       end
     end
   end
@@ -24,6 +24,7 @@ target 'ClashX' do
   pod 'RxSwift'
   pod 'RxCocoa'
   pod 'CocoaLumberjack/Swift'
+  pod 'WebViewJavascriptBridge'
   pod 'Starscream','3.1.1'
   pod 'AppCenter/Analytics'
   pod 'AppCenter/Crashes'
