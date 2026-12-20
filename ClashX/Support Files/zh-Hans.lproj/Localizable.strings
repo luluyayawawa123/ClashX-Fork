@@ -303,3 +303,5 @@
 
 /* No comment provided by engineer. */
 "Use reload config to try reconnect." = "使用重载配置文件按钮尝试重新连接";
+
+"Enable TUN Mode" = "启用 TUN 模式";

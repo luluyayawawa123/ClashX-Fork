@@ -4,7 +4,7 @@
 // process bypass the tunnel. No DNS server or fake address pool is installed.
 static NSDictionary *TunnelConfig(NSString *device, int port) {
     return @{
-        @"log": @{@"level": @"error", @"disabled": @NO},
+        @"log": @{@"level": @"info", @"disabled": @NO},
         @"inbounds": @[@{@"type": @"tun", @"interface_name": device,
             @"address": @[@"198.18.0.1/30", @"fdfe:dcba:9876::1/126"],
             @"auto_route": @YES, @"stack": @"mixed", @"mtu": @1500,

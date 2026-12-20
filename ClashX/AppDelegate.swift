@@ -22,7 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @IBOutlet var checkForUpdateMenuItem: NSMenuItem!
 
     @IBOutlet var statusMenu: NSMenu!
-    let tunnelItem = NSMenuItem(title: "启用 TUN 模式", action: #selector(actionTunnel), keyEquivalent: "")
+    let tunnelItem = NSMenuItem(title: NSLocalizedString("Enable TUN Mode", comment: ""), action: #selector(actionTunnel), keyEquivalent: "")
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
     @IBOutlet var autoStartMenuItem: NSMenuItem!
 

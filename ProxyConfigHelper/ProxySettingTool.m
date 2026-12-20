@@ -12,6 +12,7 @@
 #import "CommonUtils.h"
 
 @interface ProxySettingTool()
+@property (nonatomic, readwrite, copy) NSString *settingsError;
 @property (nonatomic, assign) AuthorizationRef authRef;
 
 @end
@@ -185,9 +186,9 @@
              interface:(NSString *)interfaceKey
           proxySetting:(NSDictionary *)proxySettings {
     NSString *path = [self proxySettingPathWithInterface:interfaceKey];
-    SCPreferencesPathSetValue(prefs,
-                              (__bridge CFStringRef)path,
-                              (__bridge CFDictionaryRef)proxySettings);
+    if (!SCPreferencesPathSetValue(prefs, (__bridge CFStringRef)path, (__bridge CFDictionaryRef)proxySettings)) {
+        self.settingsError = @"无法写入系统代理设置。";
+    }
 }
 
 + (void)getDiviceListWithPrefRef:(SCPreferencesRef)ref
@@ -209,12 +210,13 @@
 - (void)applySCNetworkSettingWithRef:(void(^)(SCPreferencesRef))callback {
     SCPreferencesRef ref = SCPreferencesCreateWithAuthorization(nil, CFSTR("com.west2online.ClashX.ProxyConfigHelper.config"), nil, self.authRef);
     if (!ref) {
+        self.settingsError = @"无法访问系统网络设置。";
         return;
     }
     callback(ref);
-    
-    SCPreferencesCommitChanges(ref);
-    SCPreferencesApplyChanges(ref);
+    if (!self.settingsError && (!SCPreferencesCommitChanges(ref) || !SCPreferencesApplyChanges(ref))) {
+        self.settingsError = @"系统未能应用代理设置。";
+    }
     SCPreferencesSynchronize(ref);
     CFRelease(ref);
 }

@@ -68,28 +68,23 @@ class SystemProxyManager: NSObject {
     func disableProxy(forceDisable: Bool = false, complete: (() -> Void)? = nil) {
         let port = ConfigManager.shared.currentConfig?.usedHttpPort ?? 0
         let socketPort = ConfigManager.shared.currentConfig?.usedSocksPort ?? 0
-        SystemProxyManager.shared.disableProxy(port: port, socksPort: socketPort, forceDisable: forceDisable, complete: complete)
+        SystemProxyManager.shared.disableProxy(port: port, socksPort: socketPort, forceDisable: forceDisable) { _ in complete?() }
     }
 
-    func disableProxy(port: Int, socksPort: Int, forceDisable: Bool = false, complete: (() -> Void)? = nil) {
-        Logger.log("disableProxy", level: .debug)
-
-        if Settings.disableRestoreProxy || forceDisable {
-            helper?.disableProxy(withFilterInterface: Settings.filterInterface) { error in
-                if let error = error {
-                    Logger.log("disableProxy \(error)", level: .error)
-                }
-                complete?()
-            }
-            return
+    func disableProxy(port: Int, socksPort: Int, forceDisable: Bool = false, complete: ((String?) -> Void)? = nil) {
+        let reply: (String?) -> Void = { error in
+            if let error = error { Logger.log("disableProxy \(error)", level: .error) }
+            complete?(error)
         }
-
-        helper?.restoreProxy(withCurrentPort: Int32(port), socksPort: Int32(socksPort), info: savedProxyInfo, filterInterface: Settings.filterInterface, error: { error in
-            if let error = error {
-                Logger.log("restoreProxy \(error)", level: .error)
-            }
-            complete?()
-        })
+        guard let proxy = PrivilegedHelperManager.shared.helper(failture: { reply("辅助程序连接中断。") }) else {
+            return reply("无法连接辅助程序。")
+        }
+        if Settings.disableRestoreProxy || forceDisable {
+            proxy.disableProxy(withFilterInterface: Settings.filterInterface, reply: reply)
+        } else {
+            proxy.restoreProxy(withCurrentPort: Int32(port), socksPort: Int32(socksPort), info: savedProxyInfo,
+                               filterInterface: Settings.filterInterface, error: reply)
+        }
     }
 }
 
@@ -101,6 +96,7 @@ final class TunnelManager {
     private var port = 0
     private var changing = false
     private var quitting = false
+    private var releasingProxy = false
     private let preference = "ClashX.TUN"
     var busyOrActive: Bool { changing || connection != nil }
     var active: Bool { port > 0 }
@@ -151,7 +147,7 @@ final class TunnelManager {
         link.interruptionHandler = lost
         link.invalidationHandler = lost
         link.resume()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 22) {
             if self.connection === link && self.changing && !self.active {
                 self.finish("启动超时，请检查辅助程序和本地代理端口。")
             }
@@ -161,33 +157,43 @@ final class TunnelManager {
             DispatchQueue.main.async {
                 guard self.connection === link else { return }
                 guard ok else { return self.finish("本地 SOCKS 端口 \(value) 无响应或需要认证，未启用 TUN。") }
-                let launch = {
+                guard self.ready else { return self.finish(nil) }
+                self.updateInterface()
+                guard let proxy = link.remoteObjectProxyWithErrorHandler({ _ in lost() }) as? ProxyConfigRemoteProcessProtocol else {
+                    return lost()
+                }
+                proxy.startTunnel(Int32(value)) { error in
                     DispatchQueue.main.async {
                         guard self.connection === link else { return }
-                        guard self.ready else { return self.finish(nil) }
-                        self.updateInterface()
-                        guard let proxy = link.remoteObjectProxyWithErrorHandler({ _ in lost() }) as? ProxyConfigRemoteProcessProtocol else {
-                            return lost()
+                        if let error = error { return self.finish(error) }
+                        guard self.ready, ConfigManager.shared.currentConfig?.usedSocksPort == value else {
+                            return self.finish("本地配置已变更，请重新启用 TUN。")
                         }
-                        proxy.startTunnel(Int32(value)) { error in
+                        // Keep the previous mode working until TUN is ready.
+                        let complete: (String?) -> Void = { failure in
                             DispatchQueue.main.async {
-                                guard self.connection === link else { return }
-                                if let error = error { return self.finish(error) }
+                                guard self.connection === link, self.changing else { return }
+                                if let failure = failure { return self.finish(failure) }
+                                self.releasingProxy = false
                                 self.port = value
                                 self.changing = false
                                 UserDefaults.standard.set(true, forKey: self.preference)
+                                if ConfigManager.shared.proxyPortAutoSet {
+                                    ConfigManager.shared.proxyPortAutoSet = false
+                                    ConfigManager.shared.isProxySetByOtherVariable.accept(false)
+                                }
                                 self.onChange?()
                                 self.reconcile()
                             }
                         }
+                        if ConfigManager.shared.proxyPortAutoSet {
+                            self.releasingProxy = true
+                            SystemProxyManager.shared.disableProxy(port: ConfigManager.shared.currentConfig?.usedHttpPort ?? 0,
+                                                                   socksPort: value, complete: complete)
+                        } else {
+                            complete(nil)
+                        }
                     }
-                }
-                if ConfigManager.shared.proxyPortAutoSet {
-                    ConfigManager.shared.proxyPortAutoSet = false
-                    ConfigManager.shared.isProxySetByOtherVariable.accept(false)
-                    SystemProxyManager.shared.disableProxy(complete: launch)
-                } else {
-                    launch()
                 }
             }
         }
@@ -228,11 +234,18 @@ final class TunnelManager {
         port = 0
         clashTunInterface("".goStringBuffer())
         UserDefaults.standard.set(false, forKey: preference)
+        let restoring = releasingProxy && ConfigManager.shared.proxyPortAutoSet && !quitting
+        if restoring {
+            SystemProxyManager.shared.enableProxy()
+        }
+        releasingProxy = false
         onChange?()
         if let error = error, !quitting {
             let alert = NSAlert()
             alert.messageText = "TUN 模式未启用"
-            alert.informativeText = error
+            let retained = restoring ? "\n已尝试恢复系统代理，请检查网络设置。" :
+                (ConfigManager.shared.proxyPortAutoSet ? "\n已保留系统代理模式。" : "")
+            alert.informativeText = error + retained
             alert.runModal()
         }
     }

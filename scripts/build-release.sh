@@ -27,7 +27,13 @@ codesign --force -s - "$helper"
 codesign --force --deep -s - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
+python3 -m pip install --disable-pip-version-check --only-binary=:all: --require-hashes \
+  --target "$output/layout" -r scripts/dmg-requirements.txt
+swiftc scripts/dmg-background.swift -o "$output/draw"
+"$output/draw" 1 "$output/normal.tiff"
+"$output/draw" 2 "$output/retina.tiff"
 mkdir "$output/staging"
+tiffutil -cathidpicheck "$output/normal.tiff" "$output/retina.tiff" -out "$output/staging/.background.tiff"
 ditto "$app" "$output/staging/ClashX.app"
 ln -s /Applications "$output/staging/Applications"
 # Automatic APFS sizing can run out of room while copying the universal core.
@@ -39,6 +45,7 @@ mkdir "$output/mount"
 hdiutil attach -nobrowse -noautoopen -mountpoint "$output/mount" "$output/volume.dmg"
 trap 'hdiutil detach "$output/mount" || true' EXIT
 ditto "$output/staging" "$output/mount"
+PYTHONPATH="$output/layout" python3 scripts/dmg-layout.py "$output/mount"
 cmp "$app/Contents/Helpers/sing-box" "$output/mount/ClashX.app/Contents/Helpers/sing-box"
 codesign --verify --deep --strict "$output/mount/ClashX.app"
 hdiutil detach "$output/mount"

@@ -748,7 +748,7 @@
                         </menuItem>
                         <menuItem isSeparatorItem="YES" id="1fM-p6-bHd"/>
                         <menuItem isSeparatorItem="YES" id="n67-fU-hLx"/>
-                        <menuItem title="Set as system proxy" keyEquivalent="s" id="8se-yr-wmp">
+                        <menuItem title="Enable System Proxy Mode" keyEquivalent="s" id="8se-yr-wmp">
                             <connections>
                                 <action selector="actionSetSystemProxy:" target="Voe-Tx-rLC" id="jrp-iz-ljC"/>
                             </connections>

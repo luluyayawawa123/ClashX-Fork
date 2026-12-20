@@ -11,6 +11,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 @interface ProxySettingTool : NSObject
+@property (nonatomic, readonly, nullable) NSString *settingsError;
 
 - (void)enableProxyWithport:(int)port socksPort:(int)socksPort
                      pacUrl:(NSString *)pacUrl

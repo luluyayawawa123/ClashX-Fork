@@ -3,6 +3,7 @@ import json
 import os
 import pathlib
 import socket
+import selectors
 import subprocess
 import sys
 import time
@@ -21,17 +22,24 @@ with socket.socket() as listener:
     listener.bind(("127.0.0.1", 0))
     listener.listen()
     cfg["outbounds"][1]["server_port"] = listener.getsockname()[1]
-    proc = subprocess.Popen([base / "sing-box", "run", "-c", "stdin"], stdin=subprocess.PIPE)
+    # Simulate the macOS first-run scan taking longer than the old 1 s cutoff.
+    proc = subprocess.Popen(["/bin/sh", "-c", 'sleep 2; exec "$1" run -c stdin', "test", base / "sing-box"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         proc.stdin.write(json.dumps(cfg).encode())
         proc.stdin.close()
-        for _ in range(50):
-            if proc.poll() is not None:
-                sys.exit("TUN exited early")
-            if device in dict(socket.if_nameindex()).values():
-                break
-            time.sleep(.1)
-        time.sleep(.5)
+        deadline = time.monotonic() + 15
+        startup = b""
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdout, selectors.EVENT_READ)
+            while b"sing-box started (" not in startup:
+                if not selector.select(max(0, deadline - time.monotonic())):
+                    sys.exit("TUN readiness timed out")
+                chunk = os.read(proc.stdout.fileno(), 4096)
+                if not chunk:
+                    sys.exit("TUN exited early: " + startup.decode(errors="replace"))
+                startup = (startup + chunk)[-8192:]
+        assert device in dict(socket.if_nameindex()).values()
         route = subprocess.check_output(["route", "-n", "get", "192.0.2.123"], text=True)
         assert "interface: " + device in route, route
         with socket.create_connection(("192.0.2.123", 80), timeout=6) as browser:

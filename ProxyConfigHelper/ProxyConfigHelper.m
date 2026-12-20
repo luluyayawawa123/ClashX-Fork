@@ -145,25 +145,63 @@ ProxyConfigRemoteProcessProtocol
         // writing to a child that has already failed.
         [input.fileHandleForWriting writeData:data];
         [input.fileHandleForWriting closeFile];
+        // A first launch may still be undergoing macOS checks after one second.
+        // Wait for the pinned core's final startup signal, not just utun creation.
+        NSPipe *output = [NSPipe pipe];
+        task.standardError = output;
+        task.standardOutput = output;
         NSError *error = nil;
         if (![task launchAndReturnError:&error]) return reply(error.localizedDescription);
         self.tunnel = task;
         self.owner = client;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            if (self.tunnel != task) return reply(@"TUN 启动已取消。");
-            if (!task.running || !if_nametoindex(device.UTF8String)) {
-                [self endTunnel];
-                return reply(@"虚拟网卡启动失败，请检查其他 VPN 或重新安装辅助程序。");
+        __block BOOL pending = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            if (!pending || self.tunnel != task) return;
+            pending = NO;
+            [self endTunnel];
+            reply(@"等待 TUN 就绪超时（15 秒）。请稍后重试。");
+        });
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            // Drain the pipe throughout the session. Never retain connection logs.
+            NSFileHandle *reader = output.fileHandleForReading;
+            NSMutableData *startup = [NSMutableData data];
+            NSData *signal = [@"sing-box started (" dataUsingEncoding:NSUTF8StringEncoding];
+            for (;;) {
+                @autoreleasepool {
+                    NSData *chunk = reader.availableData;
+                    if (!chunk.length) break;
+                    if (!startup) continue;
+                    [startup appendData:chunk];
+                    if ([startup rangeOfData:signal options:0 range:NSMakeRange(0, startup.length)].location != NSNotFound) {
+                        startup = nil;
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (!pending || self.tunnel != task) return;
+                            pending = NO;
+                            if (task.running && if_nametoindex(device.UTF8String)) {
+                                reply(nil);
+                            } else {
+                                [self endTunnel];
+                                reply(@"TUN 已退出或未找到虚拟网卡，请重试。");
+                            }
+                        });
+                    } else if (startup.length > 8192) {
+                        [startup replaceBytesInRange:NSMakeRange(0, startup.length - 4096) withBytes:NULL length:0];
+                    }
+                }
             }
-            task.terminationHandler = ^(NSTask *finished) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (self.tunnel != finished) return;
-                    self.tunnel = nil;
-                    self.owner = nil;
+            [task waitUntilExit];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.tunnel != task) return;
+                self.tunnel = nil;
+                self.owner = nil;
+                if (!pending) {
                     [client invalidate];
-                });
-            };
-            reply(nil);
+                    return;
+                }
+                pending = NO;
+                NSString *reason = task.terminationReason == NSTaskTerminationReasonExit ? @"退出码" : @"终止信号";
+                reply([NSString stringWithFormat:@"TUN 进程在启动时退出（%@ %d）。请检查其他 VPN 是否正在运行。", reason, task.terminationStatus]);
+            });
         });
     });
 }
@@ -186,7 +224,7 @@ ProxyConfigRemoteProcessProtocol
     dispatch_async(dispatch_get_main_queue(), ^{
         ProxySettingTool *tool = [ProxySettingTool new];
         [tool enableProxyWithport:port socksPort:socksPort pacUrl:pac filterInterface:filterInterface ignoreList:ignoreList];
-        reply(nil);
+        reply(tool.settingsError);
     });
 }
 
@@ -194,7 +232,7 @@ ProxyConfigRemoteProcessProtocol
     dispatch_async(dispatch_get_main_queue(), ^{
         ProxySettingTool *tool = [ProxySettingTool new];
         [tool disableProxyWithfilterInterface:filterInterface];
-        reply(nil);
+        reply(tool.settingsError);
     });
 }
 
@@ -207,7 +245,7 @@ ProxyConfigRemoteProcessProtocol
     dispatch_async(dispatch_get_main_queue(), ^{
         ProxySettingTool *tool = [ProxySettingTool new];
         [tool restoreProxySetting:dict currentPort:port currentSocksPort:socksPort filterInterface:filterInterface];
-        reply(nil);
+        reply(tool.settingsError);
     });
 }
 

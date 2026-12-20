@@ -20,7 +20,7 @@
 "89n-bD-JHk.title" = "规则判断";
 
 /* Class = "NSMenuItem"; title = "Set as system proxy"; ObjectID = "8se-yr-wmp"; */
-"8se-yr-wmp.title" = "设置为系统代理";
+"8se-yr-wmp.title" = "启用系统代理模式";
 
 /* Class = "NSMenuItem"; title = "Ports"; ObjectID = "9i0-LH-x04"; */
 "9i0-LH-x04.title" = "端口";
