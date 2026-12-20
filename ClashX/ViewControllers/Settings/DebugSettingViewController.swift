@@ -68,7 +68,7 @@ class DebugSettingViewController: NSViewController {
     }
 
     @IBAction func actionUpdateGeoipDb(_ sender: Any) {
-        ClashResourceManager.updateGeoIP()
+        ClashResourceManager.updateGeoIP(customize: true)
     }
 
     @IBAction func actionRevertProxy(_ sender: Any) {
