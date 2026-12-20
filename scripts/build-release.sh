@@ -30,6 +30,19 @@ test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist
 mkdir "$output/staging"
 ditto "$app" "$output/staging/ClashX.app"
 ln -s /Applications "$output/staging/Applications"
-hdiutil create -volname "ClashX $version" -srcfolder "$output/staging" -format UDZO "ClashX.$version.dmg"
+# Automatic APFS sizing can run out of room while copying the universal core.
+# Set an explicit HFS+ volume size, then compress only occupied blocks.
+du -sh "$output/staging"
+df -h "$output"
+hdiutil create -size 320m -fs HFS+ -volname "ClashX $version" "$output/volume.dmg"
+mkdir "$output/mount"
+hdiutil attach -nobrowse -noautoopen -mountpoint "$output/mount" "$output/volume.dmg"
+trap 'hdiutil detach "$output/mount" || true' EXIT
+ditto "$output/staging" "$output/mount"
+cmp "$app/Contents/Helpers/sing-box" "$output/mount/ClashX.app/Contents/Helpers/sing-box"
+codesign --verify --deep --strict "$output/mount/ClashX.app"
+hdiutil detach "$output/mount"
+trap - EXIT
+hdiutil convert "$output/volume.dmg" -format UDZO -o "ClashX.$version.dmg"
 hdiutil verify "ClashX.$version.dmg"
 shasum -a 256 "ClashX.$version.dmg"
