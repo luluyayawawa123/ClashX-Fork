@@ -24,14 +24,8 @@ target 'ClashX' do
   pod 'RxSwift'
   pod 'RxCocoa'
   pod 'CocoaLumberjack/Swift'
-  pod 'WebViewJavascriptBridge'
   pod 'Starscream','3.1.1'
-  pod 'AppCenter/Analytics'
-  pod 'AppCenter/Crashes'
-  pod 'Sparkle','~>2.0'
   pod "FlexibleDiff"
   pod 'GzipSwift'
-  pod 'SwiftLint'
-  pod 'SwiftFormat/CLI', '~> 0.49'
 end
 

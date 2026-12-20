@@ -1,24 +1,17 @@
 #!/bin/bash
-set -e
-echo "Build Clash core"
-
-cd ClashX/goClash
-python3 build_clash_universal.py
-cd ../..
-
-echo "Pod install"
-bundle install --jobs 4
-bundle exec pod install
-echo "delete old files"
-rm -f ./ClashX/Resources/Country.mmdb
-rm -rf ./ClashX/Resources/dashboard
-rm -f GeoLite2-Country.*
-echo "install mmdb"
-curl -LO https://github.com/Dreamacro/maxmind-geoip/releases/latest/download/Country.mmdb
-gzip Country.mmdb
-mv Country.mmdb.gz ./ClashX/Resources/Country.mmdb.gz
-echo "install dashboard"
-cd ClashX/Resources
-git clone -b gh-pages https://github.com/Dreamacro/clash-dashboard.git dashboard
-cd dashboard
-rm -rf *.webmanifest *.js CNAME .git
+set -euo pipefail
+(cd ClashX/goClash && python3 build_clash_universal.py)
+(cd ClashX && python3 add_build_info.py)
+pod install
+resources=ClashX/Resources
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+curl -fsSL --retry 3 -o "$tmp/Country.mmdb" https://github.com/Dreamacro/maxmind-geoip/releases/download/20261212/Country.mmdb
+echo "77823b0aec653cbd3fe88dc234524c2468430593b6874023e44db83252d08dac  $tmp/Country.mmdb" | shasum -a 256 -c -
+gzip -nc "$tmp/Country.mmdb" > "$resources/Country.mmdb.gz"
+curl -fsSL --retry 3 https://codeload.github.com/MetaCubeX/clash-dashboard/tar.gz/197d540ef7c0a4842b812e2af86d1c2d76233be3 -o "$tmp/dashboard.tar.gz"
+mkdir "$tmp/dashboard"
+tar xzf "$tmp/dashboard.tar.gz" -C "$tmp/dashboard" --strip-components 1
+test -s "$tmp/dashboard/index.html"
+rm -rf "$resources/dashboard"
+mv "$tmp/dashboard" "$resources/dashboard"

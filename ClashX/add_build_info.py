@@ -5,7 +5,7 @@ import os
 
 
 def write_to_info():
-    path = "info.plist"
+    path = "Info.plist"
 
     with open(path, 'rb') as f:
         contents = plistlib.load(f)
@@ -26,7 +26,7 @@ def write_to_info():
 
 def run():
     if os.environ.get("CI", False) or os.environ.get("GITHUB_ACTIONS", False):
-        print("writing info.plist")
+        print("writing Info.plist")
         write_to_info()
         print("done")
 

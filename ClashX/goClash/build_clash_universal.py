@@ -23,8 +23,8 @@ def build_clash(version,build_time,arch):
         "GOOS":"darwin",
         "GOARCH":arch,
         "CGO_ENABLED":"1",
-        "CGO_LDFLAGS":"-mmacosx-version-min=10.14",
-        "CGO_CFLAGS":"-mmacosx-version-min=10.14",
+        "CGO_LDFLAGS":"-mmacosx-version-min=11.0",
+        "CGO_CFLAGS":"-mmacosx-version-min=11.0",
     })    
     subprocess.check_output(command, shell=True,env=envs)
 
@@ -41,7 +41,7 @@ def clean():
 
 
 def write_to_info(version):
-    path = "../info.plist"
+    path = "../Info.plist"
 
     with open(path, 'rb') as f:
         contents = plistlib.load(f)
@@ -69,7 +69,7 @@ def run():
     print("clean")
     clean()
     if os.environ.get("CI", False) or os.environ.get("GITHUB_ACTIONS", False):
-        print("writing info.plist")
+        print("writing Info.plist")
         write_to_info(version)
     print("done")
 
