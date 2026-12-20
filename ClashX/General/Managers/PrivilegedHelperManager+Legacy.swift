@@ -18,7 +18,7 @@ extension PrivilegedHelperManager {
         let path = app.path.replacingOccurrences(of: "'", with: "'\\''")
         let script = """
         set -eu
-        PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        export PATH=/usr/bin:/bin:/usr/sbin:/sbin
         app='\(path)'
         dir=/Library/PrivilegedHelperTools
         plist=/Library/LaunchDaemons/\(name).plist

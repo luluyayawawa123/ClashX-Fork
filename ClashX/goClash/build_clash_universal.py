@@ -23,8 +23,8 @@ def build_clash(version,build_time,arch):
         "GOOS":"darwin",
         "GOARCH":arch,
         "CGO_ENABLED":"1",
-        "CGO_LDFLAGS":"-mmacosx-version-min=11.0",
-        "CGO_CFLAGS":"-mmacosx-version-min=11.0",
+        "CGO_LDFLAGS":"-mmacosx-version-min=12.0",
+        "CGO_CFLAGS":"-mmacosx-version-min=12.0",
     })    
     subprocess.check_output(command, shell=True,env=envs)
 

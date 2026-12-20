@@ -19,9 +19,9 @@ jobs:
           cache-dependency-path: ClashX/goClash/go.sum
       - run: bash install_dependency.sh
       - run: bash scripts/prepare-tunnel.sh "$RUNNER_TEMP/tunnel"
-      - run: bash scripts/build-release.sh
       - name: Test isolated TUN route and teardown
         run: sudo env GITHUB_ACTIONS=true python3 scripts/test-tunnel.py "$RUNNER_TEMP/tunnel"
+      - run: bash scripts/build-release.sh
       - uses: actions/upload-artifact@v4
         with:
           name: ClashX

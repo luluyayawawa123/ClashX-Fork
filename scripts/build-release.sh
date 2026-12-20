@@ -7,7 +7,7 @@ app="$output/Build/Products/Release/ClashX.app"
 xcodebuild -workspace ClashX.xcworkspace -scheme ClashX -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$output" \
   ARCHS="x86_64 arm64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-  DEVELOPMENT_TEAM="" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" MACOSX_DEPLOYMENT_TARGET=11.0 \
+  DEVELOPMENT_TEAM="" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" MACOSX_DEPLOYMENT_TARGET=12.0 \
   ENABLE_USER_SCRIPT_SANDBOXING=NO -quiet build 2>&1 | tee "$RUNNER_TEMP/build.log" || {
     grep -E 'error:|Undefined symbols|fatal:|failed|not found' "$RUNNER_TEMP/build.log" |cut -c1-300 |head -50 || true
     tail -12 "$RUNNER_TEMP/build.log"|cut -c1-300

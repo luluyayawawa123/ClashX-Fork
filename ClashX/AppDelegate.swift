@@ -22,6 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @IBOutlet var checkForUpdateMenuItem: NSMenuItem!
 
     @IBOutlet var statusMenu: NSMenu!
+    let tunnelItem = NSMenuItem(title: "启用 TUN 模式", action: #selector(actionTunnel), keyEquivalent: "")
     @IBOutlet var proxySettingMenuItem: NSMenuItem!
     @IBOutlet var autoStartMenuItem: NSMenuItem!
 
@@ -631,8 +632,6 @@ extension AppDelegate {
     @IBAction func actionShowNetSpeedIndicator(_ sender: NSMenuItem) {
         ConfigManager.shared.showNetSpeedIndicator = !(sender.state == .on)
     }
-
-    let tunnelItem = NSMenuItem(title: "启用 TUN 模式", action: #selector(actionTunnel), keyEquivalent: "")
 
     private func setupTunnelMenu() {
         let tunnel = TunnelManager.shared
