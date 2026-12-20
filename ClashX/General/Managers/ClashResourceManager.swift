@@ -135,6 +135,14 @@ extension ClashResourceManager {
         init(address: String) {
             self.address = address
             let config = URLSessionConfiguration.ephemeral
+            // TUN bypasses ClashX itself. Send only this update through its active SOCKS listener.
+            if let port = TunnelManager.shared.activeSocksPort {
+                config.connectionProxyDictionary = [
+                    kCFNetworkProxiesSOCKSEnable as String: 1,
+                    kCFNetworkProxiesSOCKSProxy as String: "127.0.0.1",
+                    kCFNetworkProxiesSOCKSPort as String: port
+                ]
+            }
             config.timeoutIntervalForRequest = 30
             config.timeoutIntervalForResource = 600
             session = URLSession(configuration: config)

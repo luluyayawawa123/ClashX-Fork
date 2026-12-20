@@ -100,6 +100,7 @@ final class TunnelManager {
     private let preference = "ClashX.TUN"
     var busyOrActive: Bool { changing || connection != nil }
     var active: Bool { port > 0 }
+    var activeSocksPort: Int? { active ? port : nil }
     var onChange: (() -> Void)?
     var ready: Bool { PrivilegedHelperManager.shared.isHelperCheckFinished.value && RemoteControlManager.selectConfig == nil }
 
