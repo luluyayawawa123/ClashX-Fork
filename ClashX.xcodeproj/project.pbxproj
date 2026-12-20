@@ -1294,6 +1294,8 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				OTHER_LDFLAGS = (
+				"-framework",
+				Security,
 					"-sectcreate",
 					__TEXT,
 					__info_plist,
@@ -1325,6 +1327,8 @@
 				MARKETING_VERSION = 1.6;
 				MTL_FAST_MATH = YES;
 				OTHER_LDFLAGS = (
+				"-framework",
+				Security,
 					"-sectcreate",
 					__TEXT,
 					__info_plist,

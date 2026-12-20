@@ -8,7 +8,7 @@ xcodebuild -workspace ClashX.xcworkspace -scheme ClashX -configuration Release \
   -destination 'generic/platform=macOS' -derivedDataPath "$output" \
   ARCHS="x86_64 arm64" ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
   DEVELOPMENT_TEAM="" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" MACOSX_DEPLOYMENT_TARGET=11.0 \
-  ENABLE_USER_SCRIPT_SANDBOXING=NO build > "$RUNNER_TEMP/build.log" 2>&1 || {
+  ENABLE_USER_SCRIPT_SANDBOXING=NO -quiet build 2>&1 | tee "$RUNNER_TEMP/build.log" || {
     grep -E 'error:|Undefined symbols|fatal:|failed|not found' "$RUNNER_TEMP/build.log" |cut -c1-300 |head -50 || true
     tail -12 "$RUNNER_TEMP/build.log"|cut -c1-300
     exit 1
@@ -19,6 +19,10 @@ test -s "$app/Contents/Resources/dashboard/index.html"
 for file in "$helper" "$app/Contents/MacOS/ClashX"; do
   lipo "$file" -verify_arch x86_64 arm64
 done
+mkdir -p "$app/Contents/Helpers"
+cp "$RUNNER_TEMP/tunnel/sing-box" "$app/Contents/Helpers/sing-box"
+cp "$RUNNER_TEMP/tunnel/sing-box-LICENSE" "$app/Contents/Resources/"
+cp LICENSE "$app/Contents/Resources/ClashX-LICENSE"
 codesign --force -s - "$helper"
 codesign --force --deep -s - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"

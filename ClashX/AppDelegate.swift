@@ -135,6 +135,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         Logger.log("initClashCore")
         initClashCore()
         Logger.log("initClashCore finish")
+        setupTunnelMenu()
         setupData()
         runAfterConfigReload = { [weak self] in
             if !Settings.builtInApiMode {
@@ -160,6 +161,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ aNotification: Notification) {
         UserDefaults.standard.set(0, forKey: "launch_fail_times")
+        TunnelManager.shared.quit()
         Logger.log("ClashX will terminate")
         if NetworkChangeNotifier.isCurrentSystemSetToClash(looser: true) ||
             NetworkChangeNotifier.hasInterfaceProxySetToClash() {
@@ -237,7 +239,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .bind { [weak self] status in
                 guard let self = self else { return }
                 self.proxySettingMenuItem.state = status
-                self.statusItemView.updateViewStatus(enableProxy: status == .on)
+                self.statusItemView.updateViewStatus(enableProxy: status == .on || TunnelManager.shared.active)
             }.disposed(by: disposeBag)
 
         let configObservable = ConfigManager.shared
@@ -268,6 +270,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
 
+                TunnelManager.shared.reconcile()
                 self.httpPortMenuItem.title = "Http Port: \(config.usedHttpPort)"
                 self.socksPortMenuItem.title = "Socks Port: \(config.usedSocksPort)"
                 self.apiPortMenuItem.title = "Api Port: \(ConfigManager.shared.apiPort)"
@@ -329,6 +332,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             .delay(.milliseconds(200), scheduler: MainScheduler.instance)
             .bind { _ in
                 guard NetworkChangeNotifier.getPrimaryInterface() != nil else { return }
+                TunnelManager.shared.updateInterface()
                 let proxySetted = NetworkChangeNotifier.isCurrentSystemSetToClash()
                 ConfigManager.shared.isProxySetByOtherVariable.accept(!proxySetted)
                 if !proxySetted && ConfigManager.shared.proxyPortAutoSet {
@@ -628,7 +632,47 @@ extension AppDelegate {
         ConfigManager.shared.showNetSpeedIndicator = !(sender.state == .on)
     }
 
+    let tunnelItem = NSMenuItem(title: "启用 TUN 模式", action: #selector(actionTunnel), keyEquivalent: "")
+
+    private func setupTunnelMenu() {
+        let tunnel = TunnelManager.shared
+        tunnelItem.target = self
+        if let menu = proxySettingMenuItem.menu {
+            menu.insertItem(tunnelItem, at: menu.index(of: proxySettingMenuItem) + 1)
+        }
+        if let menu = checkForUpdateMenuItem.menu {
+            let item = NSMenuItem(title: "更新 GeoIP 数据库…", action: #selector(actionGeoIP), keyEquivalent: "")
+            item.target = self
+            menu.insertItem(item, at: menu.index(of: checkForUpdateMenuItem))
+        }
+        tunnel.onChange = { [weak self] in
+            self?.tunnelItem.state = tunnel.active ? .on : (tunnel.busyOrActive ? .mixed : .off)
+            self?.statusItemView.updateViewStatus(enableProxy: tunnel.active || ConfigManager.shared.proxyPortAutoSet)
+        }
+        PrivilegedHelperManager.shared.isHelperCheckFinished
+            .filter { $0 }.take(1).observe(on: MainScheduler.instance)
+            .subscribe(onNext: { _ in tunnel.reconcile() }).disposed(by: disposeBag)
+    }
+
+    @objc private func actionGeoIP() {
+        ClashResourceManager.updateGeoIP()
+    }
+
+    @objc private func actionTunnel() {
+        let tunnel = TunnelManager.shared
+        if tunnel.active { tunnel.stop() } else { tunnel.start() }
+    }
+
     @IBAction func actionSetSystemProxy(_ sender: Any?) {
+        let tunnel = TunnelManager.shared
+        if tunnel.busyOrActive {
+            tunnel.stop { [weak self] in
+                ConfigManager.shared.isProxySetByOtherVariable.accept(false)
+                self?.actionSetSystemProxy(nil)
+            }
+            return
+        }
+        guard tunnel.ready else { return }
         var canSaveProxy = true
         if ConfigManager.shared.proxyPortAutoSet && ConfigManager.shared.proxyShouldPaused.value {
             ConfigManager.shared.proxyPortAutoSet = false

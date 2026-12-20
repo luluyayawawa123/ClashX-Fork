@@ -15,6 +15,9 @@ typedef void(^dictReplyBlock)(NSDictionary *);
 @protocol ProxyConfigRemoteProcessProtocol <NSObject>
 @required
 
+- (void)startTunnel:(int)port reply:(stringReplyBlock)reply NS_SWIFT_NAME(startTunnel(_:reply:));
+- (void)stopTunnel:(stringReplyBlock)reply NS_SWIFT_NAME(stopTunnel(_:));
+
 - (void)getVersion:(stringReplyBlock)reply;
 
 - (void)enableProxyWithPort:(int)port

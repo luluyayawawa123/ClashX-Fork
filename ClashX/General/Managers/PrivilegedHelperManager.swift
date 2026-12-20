@@ -14,9 +14,6 @@ import ServiceManagement
 class PrivilegedHelperManager {
     let isHelperCheckFinished = BehaviorRelay<Bool>(value: false)
     private var cancelInstallCheck = false
-    private var useLegacyInstall = false
-
-    private var authRef: AuthorizationRef?
     private var connection: NSXPCConnection?
     private var _helper: ProxyConfigRemoteProcessProtocol?
     #if PRO_VERSION
@@ -25,10 +22,6 @@ class PrivilegedHelperManager {
         static let machServiceName = "com.west2online.ClashX.ProxyConfigHelper"
     #endif
     static let shared = PrivilegedHelperManager()
-    init() {
-        initAuthorizationRef()
-    }
-
     // MARK: - Public
 
     func checkInstall() {
@@ -39,7 +32,7 @@ class PrivilegedHelperManager {
             switch status {
             case .noFound:
                 if #available(macOS 13, *) {
-                    let url = URL(string: "/Library/LaunchDaemons/\(PrivilegedHelperManager.machServiceName).plist")!
+                    let url = URL(fileURLWithPath: "/Library/LaunchDaemons/\(PrivilegedHelperManager.machServiceName).plist")
                     let status = SMAppService.statusForLegacyPlist(at: url)
                     if status == .requiresApproval {
                         let alert = NSAlert()
@@ -77,63 +70,6 @@ class PrivilegedHelperManager {
         _helper = nil
     }
 
-    private func initAuthorizationRef() {
-        // Create an empty AuthorizationRef
-        let status = AuthorizationCreate(nil, nil, AuthorizationFlags(), &authRef)
-        if status != OSStatus(errAuthorizationSuccess) {
-            Logger.log("initAuthorizationRef AuthorizationCreate failed", level: .error)
-            return
-        }
-    }
-
-    /// Install new helper daemon
-    private func installHelperDaemon() -> DaemonInstallResult {
-        Logger.log("installHelperDaemon", level: .info)
-
-        defer {
-            resetConnection()
-        }
-
-        // Create authorization reference for the user
-        var authRef: AuthorizationRef?
-        var authStatus = AuthorizationCreate(nil, nil, [], &authRef)
-
-        // Check if the reference is valid
-        guard authStatus == errAuthorizationSuccess else {
-            Logger.log("Authorization failed: \(authStatus)", level: .error)
-            return .authorizationFail
-        }
-
-        // Ask user for the admin privileges to install the
-        var authItem = AuthorizationItem(name: (kSMRightBlessPrivilegedHelper as NSString).utf8String!, valueLength: 0, value: nil, flags: 0)
-        var authRights = withUnsafeMutablePointer(to: &authItem) { pointer in
-            AuthorizationRights(count: 1, items: pointer)
-        }
-        let flags: AuthorizationFlags = [[], .interactionAllowed, .extendRights, .preAuthorize]
-        authStatus = AuthorizationCreate(&authRights, nil, flags, &authRef)
-        defer {
-            if let ref = authRef {
-                AuthorizationFree(ref, [])
-            }
-        }
-        // Check if the authorization went succesfully
-        guard authStatus == errAuthorizationSuccess else {
-            Logger.log("Couldn't obtain admin privileges: \(authStatus)", level: .error)
-            return .getAdminFail
-        }
-
-        // Launch the privileged helper using SMJobBless tool
-        var error: Unmanaged<CFError>?
-        if SMJobBless(kSMDomainSystemLaunchd, PrivilegedHelperManager.machServiceName as CFString, authRef, &error) == false {
-            let blessError = error!.takeRetainedValue() as Error
-            Logger.log("Bless Error: \(blessError)", level: .error)
-            return .blessError((blessError as NSError).code)
-        }
-
-        Logger.log("\(PrivilegedHelperManager.machServiceName) installed successfully", level: .info)
-        return .success
-    }
-
     func helper(failture: (() -> Void)? = nil) -> ProxyConfigRemoteProcessProtocol? {
         connection = NSXPCConnection(machServiceName: PrivilegedHelperManager.machServiceName, options: NSXPCConnection.Options.privileged)
         connection?.remoteObjectInterface = NSXPCInterface(with: ProxyConfigRemoteProcessProtocol.self)
@@ -160,9 +96,11 @@ class PrivilegedHelperManager {
         var called = false
         let reply: ((HelperStatus) -> Void) = {
             status in
-            if called { return }
-            called = true
-            callback(status)
+            DispatchQueue.main.async {
+                if called { return }
+                called = true
+                callback(status)
+            }
         }
 
         let helperURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LaunchServices/" + PrivilegedHelperManager.machServiceName)
@@ -174,7 +112,7 @@ class PrivilegedHelperManager {
             return
         }
         let helperFileExists = FileManager.default.fileExists(atPath: "/Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)")
-        if !helperFileExists {
+        if !helperFileExists || !FileManager.default.isExecutableFile(atPath: "/Library/PrivilegedHelperTools/com.west2online.ClashX.sing-box") {
             reply(.noFound)
             return
         }
@@ -186,9 +124,8 @@ class PrivilegedHelperManager {
             reply(.noFound)
         }
 
-        helper()?.getVersion { [weak timer] installedHelperVersion in
-            timer?.invalidate()
-            timer = nil
+        helper(failture: { reply(.noFound) })?.getVersion { [weak timer] installedHelperVersion in
+            DispatchQueue.main.async { [weak timer] in timer?.invalidate() }
             Logger.log("helper version \(installedHelperVersion ?? "") require version \(helperVersion)", level: .debug)
             let versionMatch = installedHelperVersion == helperVersion
             let interval = Date().timeIntervalSince(time)
@@ -206,36 +143,33 @@ extension PrivilegedHelperManager {
             return
         }
 
-        if useLegacyInstall {
-            useLegacyInstall = false
-            legacyInstallHelper()
-            if !cancelInstallCheck {
-                checkInstall()
+        do {
+            try legacyInstallHelper()
+            getHelperStatus { status in
+                if case .installed = status {
+                    self.isHelperCheckFinished.accept(true)
+                } else {
+                    self.installFailed("请在系统设置中允许 ClashX 在后台运行，然后重新打开应用。")
+                }
             }
-            return
+        } catch {
+            installFailed(error.localizedDescription)
         }
+    }
 
-        let result = installHelperDaemon()
-        if case .success = result {
-            return
-        }
-        result.alertAction()
-        useLegacyInstall = result.shouldRetryLegacyWay()
-        NSAlert.alert(with: result.alertContent)
-        if !cancelInstallCheck {
-            checkInstall()
-        }
+    private func installFailed(_ reason: String) {
+        let alert = NSAlert()
+        alert.messageText = "辅助程序安装失败"
+        alert.informativeText = reason
+        alert.runModal()
     }
 
     private func showInstallHelperAlert() -> Bool {
         let alert = NSAlert()
-        alert.messageText = NSLocalizedString("ClashX needs to install/update a helper tool with administrator privileges, otherwise ClashX won't be able to configure system proxy.", comment: "")
+        alert.messageText = "ClashX 需要安装或更新辅助程序"
+        alert.informativeText = "用于设置系统代理及启动 TUN 模式。安装需要管理员权限。"
         alert.alertStyle = .warning
-        if useLegacyInstall {
-            alert.addButton(withTitle: NSLocalizedString("Legacy Install", comment: ""))
-        } else {
-            alert.addButton(withTitle: NSLocalizedString("Install", comment: ""))
-        }
+        alert.addButton(withTitle: NSLocalizedString("Install", comment: ""))
         alert.addButton(withTitle: NSLocalizedString("Quit", comment: ""))
         alert.addButton(withTitle: NSLocalizedString("Cancel", comment: ""))
         switch alert.runModal() {
@@ -243,80 +177,10 @@ extension PrivilegedHelperManager {
             return true
         case .alertThirdButtonReturn:
             cancelInstallCheck = true
-            isHelperCheckFinished.accept(true)
             Logger.log("cancelInstallCheck = true", level: .error)
             return true
         default:
             return false
-        }
-    }
-}
-
-private enum AppAuthorizationRights {
-    static let rightName: NSString = "\(PrivilegedHelperManager.machServiceName).config" as NSString
-    static let rightDefaultRule: Dictionary = adminRightsRule
-    static let rightDescription: CFString = "ProxyConfigHelper wants to configure your proxy setting'" as CFString
-    static var adminRightsRule: [String: Any] = ["class": "user",
-                                                 "group": "admin",
-                                                 "timeout": 0,
-                                                 "version": 1]
-}
-
-private enum DaemonInstallResult {
-    case success
-    case authorizationFail
-    case getAdminFail
-    case blessError(Int)
-
-    var alertContent: String {
-        switch self {
-        case .success:
-            return ""
-        case .authorizationFail: return "Failed to create authorization!"
-        case .getAdminFail: return "Failed to get admin authorization!"
-        case let .blessError(code):
-            switch code {
-            case kSMErrorInternalFailure: return "blessError: kSMErrorInternalFailure"
-            case kSMErrorInvalidSignature: return "blessError: kSMErrorInvalidSignature"
-            case kSMErrorAuthorizationFailure: return "blessError: kSMErrorAuthorizationFailure"
-            case kSMErrorToolNotValid: return "blessError: kSMErrorToolNotValid"
-            case kSMErrorJobNotFound: return "blessError: kSMErrorJobNotFound"
-            case kSMErrorServiceUnavailable: return "blessError: kSMErrorServiceUnavailable"
-            case kSMErrorJobMustBeEnabled: return "ClashX Helper is disabled by other process. Please run \"sudo launchctl enable system/\(PrivilegedHelperManager.machServiceName)\" in your terminal. The command has been copied to your pasteboard"
-            case kSMErrorInvalidPlist: return "blessError: kSMErrorInvalidPlist"
-            default:
-                return "bless unknown error:\(code)"
-            }
-        }
-    }
-
-    func shouldRetryLegacyWay() -> Bool {
-        switch self {
-        case .success: return false
-        case let .blessError(code):
-            switch code {
-            case kSMErrorJobMustBeEnabled:
-                return false
-            default:
-                return true
-            }
-        default:
-            return true
-        }
-    }
-
-    func alertAction() {
-        switch self {
-        case let .blessError(code):
-            switch code {
-            case kSMErrorJobMustBeEnabled:
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString("sudo launchctl enable system/\(PrivilegedHelperManager.machServiceName)", forType: .string)
-            default:
-                break
-            }
-        default:
-            break
         }
     }
 }

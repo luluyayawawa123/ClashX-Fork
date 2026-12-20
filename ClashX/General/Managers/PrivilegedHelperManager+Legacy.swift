@@ -1,99 +1,81 @@
-//
-//  PrivilegedHelperManager+Legacy.swift
-//  ClashX
-//
-//  Created by yicheng 2020/4/22.
-//  Copyright © 2020 west2online. All rights reserved.
-//
-
 import Cocoa
+import CryptoKit
 
 extension PrivilegedHelperManager {
-    func getInstallScript() -> String {
-        let appPath = Bundle.main.bundlePath
-        let bash = """
-        #!/bin/bash
-        set -e
-
-        plistPath=/Library/LaunchDaemons/\(PrivilegedHelperManager.machServiceName).plist
-        rm -rf /Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)
-        if [ -e ${plistPath} ]; then
-        launchctl unload -w ${plistPath}
-        rm ${plistPath}
-        fi
-        launchctl remove \(PrivilegedHelperManager.machServiceName) || true
-
-        mkdir -p /Library/PrivilegedHelperTools/
-        rm -f /Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)
-
-        cp "\(appPath)/Contents/Library/LaunchServices/\(PrivilegedHelperManager.machServiceName)" "/Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)"
-
-        echo '
+    // Use the existing administrator prompt. The installed daemon never
+    // accepts a path, a command, or a configuration file from an XPC client.
+    func legacyInstallHelper() throws {
+        let name = Self.machServiceName
+        let app = Bundle.main.bundleURL
+        let helper = app.appendingPathComponent("Contents/Library/LaunchServices/" + name)
+        let core = app.appendingPathComponent("Contents/Helpers/sing-box")
+        func digest(_ url: URL) throws -> String {
+            let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
+            return SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        }
+        let hash = try digest(helper)
+        let coreHash = try digest(core)
+        let path = app.path.replacingOccurrences(of: "'", with: "'\\''")
+        let script = """
+        set -eu
+        PATH=/usr/bin:/bin:/usr/sbin:/sbin
+        app='\(path)'
+        dir=/Library/PrivilegedHelperTools
+        plist=/Library/LaunchDaemons/\(name).plist
+        mkdir -p "$dir"
+        tmp=$(mktemp -d "$dir/ClashX.XXXXXXXX")
+        trap 'rm -rf "$tmp"' EXIT
+        install -o root -g wheel -m 755 "$app/Contents/Library/LaunchServices/\(name)" "$tmp/helper"
+        install -o root -g wheel -m 755 "$app/Contents/Helpers/sing-box" "$tmp/core"
+        test "$(shasum -a 256 "$tmp/helper" | cut -d' ' -f1)" = "\(hash)"
+        test "$(shasum -a 256 "$tmp/core" | cut -d' ' -f1)" = "\(coreHash)"
+        requirement=""
+        for arch in arm64 x86_64; do
+            hash=$(codesign -d --verbose=4 --arch "$arch" "$app" 2>&1 | sed -n 's/^CDHash=//p')
+            if [ -z "$hash" ]; then continue; fi
+            echo "$hash" | grep -Eq '^[0-9a-f]{40}$'
+            if [ -n "$requirement" ]; then requirement="$requirement or "; fi
+            requirement="$requirement"cdhash' H"'$hash'"'
+        done
+        test -n "$requirement"
+        cat > "$tmp/service" <<PLIST
         <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-        <dict>
-        <key>Label</key>
-        <string>\(PrivilegedHelperManager.machServiceName)</string>
-        <key>MachServices</key>
-        <dict>
-        <key>\(PrivilegedHelperManager.machServiceName)</key>
-        <true/>
-        </dict>
-        <key>Program</key>
-        <string>/Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)</string>
-        <key>ProgramArguments</key>
-        <array>
-        <string>/Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)</string>
-        </array>
-        </dict>
-        </plist>
-        ' > ${plistPath}
-
-        launchctl load -w ${plistPath}
+        <plist version="1.0"><dict>
+        <key>Label</key><string>\(name)</string>
+        <key>AssociatedBundleIdentifiers</key><array><string>com.west2online.ClashX</string></array>
+        <key>MachServices</key><dict><key>\(name)</key><true/></dict>
+        <key>EnvironmentVariables</key><dict><key>CLASHX_CLIENT_REQUIREMENT</key><string>$requirement</string></dict>
+        <key>ProgramArguments</key><array><string>$dir/\(name)</string></array>
+        </dict></plist>
+        PLIST
+        plutil -lint "$tmp/service"
+        launchctl bootout system/\(name) 2>/dev/null || true
+        mv -f "$tmp/core" "$dir/com.west2online.ClashX.sing-box"
+        mv -f "$tmp/helper" "$dir/\(name)"
+        install -o root -g wheel -m 644 "$tmp/service" "$plist"
+        launchctl bootstrap system "$plist"
         """
-        return bash
+        try runScriptWithRootPermission(script)
+        resetConnection()
     }
 
-    func runScriptWithRootPermission(script: String) {
-        let tmpPath = FileManager.default.temporaryDirectory.appendingPathComponent(NSUUID().uuidString).appendingPathExtension("sh")
-        do {
-            try script.write(to: tmpPath, atomically: true, encoding: .utf8)
-            let appleScriptStr = "do shell script \"bash \(tmpPath.path) \" with administrator privileges"
-            let appleScript = NSAppleScript(source: appleScriptStr)
-            var dict: NSDictionary?
-            if appleScript?.executeAndReturnError(&dict) == nil {
-                Logger.log("apple script failed")
-            } else {
-                Logger.log("apple script result: \(String(describing: dict))")
-            }
-        } catch let err {
-            Logger.log("legacyInstallHelper create script fail: \(err)")
+    private func runScriptWithRootPermission(_ script: String) throws {
+        let escaped = script.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "do shell script \"\(escaped)\" with administrator privileges"
+        var error: NSDictionary?
+        guard NSAppleScript(source: source)?.executeAndReturnError(&error) != nil else {
+            let reason = error?[NSAppleScript.errorMessage] as? String ?? "请确认已授权安装辅助程序。"
+            throw NSError(domain: "ClashX", code: 1, userInfo: [NSLocalizedDescriptionKey: reason])
         }
-        try? FileManager.default.removeItem(at: tmpPath)
-    }
-
-    func legacyInstallHelper() {
-        defer {
-            resetConnection()
-            Thread.sleep(forTimeInterval: 1)
-        }
-        let script = getInstallScript()
-        runScriptWithRootPermission(script: script)
     }
 
     func removeInstallHelper() {
-        defer {
-            resetConnection()
-            Thread.sleep(forTimeInterval: 5)
-        }
-        let script = """
-        /bin/launchctl remove \(PrivilegedHelperManager.machServiceName) || true
-        /usr/bin/killall -u root -9 \(PrivilegedHelperManager.machServiceName)
-        /bin/rm -rf /Library/LaunchDaemons/\(PrivilegedHelperManager.machServiceName).plist
-        /bin/rm -rf /Library/PrivilegedHelperTools/\(PrivilegedHelperManager.machServiceName)
-        """
-
-        runScriptWithRootPermission(script: script)
+        let name = Self.machServiceName
+        try? runScriptWithRootPermission("""
+        /bin/launchctl bootout system/\(name) || true
+        /bin/rm -f /Library/LaunchDaemons/\(name).plist /Library/PrivilegedHelperTools/\(name) /Library/PrivilegedHelperTools/com.west2online.ClashX.sing-box
+        """)
+        resetConnection()
     }
 }

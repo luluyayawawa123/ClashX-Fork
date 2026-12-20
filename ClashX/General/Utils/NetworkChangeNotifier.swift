@@ -124,8 +124,8 @@ class NetworkChangeNotifier {
         }
 
         let key = SCDynamicStoreKeyCreateNetworkGlobalEntity(nil, kSCDynamicStoreDomainState, kSCEntNetIPv4)
-        let dict = SCDynamicStoreCopyValue(store, key) as? [String: String]
-        return dict?[kSCDynamicStorePropNetPrimaryInterface as String]
+        let dict = SCDynamicStoreCopyValue(store, key) as? [String: Any]
+        return dict?[kSCDynamicStorePropNetPrimaryInterface as String] as? String
     }
 
     static func getPrimaryIsDhcp() -> Bool {

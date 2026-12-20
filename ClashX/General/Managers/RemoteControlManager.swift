@@ -127,6 +127,8 @@ class RemoteControlManager {
         let d = AppDelegate.shared
         let enable = selectConfig == nil
         d.statusMenu.autoenablesItems = enable
+        d.tunnelItem.isEnabled = enable
+        if !enable { TunnelManager.shared.reconcile() }
         [d.copyExportCommandMenuItem, d.copyExportCommandExternalMenuItem, d.proxySettingMenuItem].forEach {
             $0?.isEnabled = enable
         }

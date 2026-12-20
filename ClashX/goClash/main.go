@@ -12,16 +12,19 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"net"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 
 	"github.com/Dreamacro/clash/component/mmdb"
+	"github.com/Dreamacro/clash/component/dialer"
 	"github.com/Dreamacro/clash/config"
 	"github.com/Dreamacro/clash/constant"
 	"github.com/Dreamacro/clash/hub/executor"
@@ -266,7 +269,13 @@ func clashUpdateConfig(path *C.char) *C.char {
 		return C.CString(err.Error())
 	}
 	cfg.General.IPv6 = enableIPV6
+	tunLock.Lock()
+	defer tunLock.Unlock()
 	executor.ApplyConfig(cfg, false)
+	if tunDevice != "" {
+		originalDevice = cfg.General.Interface
+		dialer.DefaultInterface.Store(tunDevice)
+	}
 	return C.CString("success")
 }
 
@@ -280,20 +289,75 @@ func clashGetConfigs() *C.char {
 	return C.CString(string(jsonString))
 }
 
-//export verifyGEOIPDataBase
-func verifyGEOIPDataBase() bool {
-	mmdb, err := geoip2.Open(constant.Path.MMDB())
-	if err != nil {
-		log.Warnln("mmdb fail:%s", err.Error())
-		return false
-	}
+// Bind Clash's outgoing sockets to the physical interface so they cannot
+// re-enter the TUN. Restore the YAML setting when leaving TUN mode.
+var tunLock sync.Mutex
+var tunDevice, originalDevice string
 
-	_, err = mmdb.Country(net.ParseIP("114.114.114.114"))
+//export clashTunInterface
+func clashTunInterface(device *C.char) {
+	tunLock.Lock()
+	defer tunLock.Unlock()
+	if tunDevice == "" {
+		originalDevice = dialer.DefaultInterface.Load()
+	}
+	tunDevice = C.GoString(device)
+	if tunDevice == "" {
+		dialer.DefaultInterface.Store(originalDevice)
+	} else {
+		dialer.DefaultInterface.Store(tunDevice)
+	}
+}
+
+//export checkTunnelPort
+func checkTunnelPort(port C.int) C.int {
+	if tunnelPortReady(int(port)) {
+		return 1
+	}
+	return 0
+}
+
+func tunnelPortReady(port int) bool {
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second)
 	if err != nil {
-		log.Warnln("mmdb lookup fail:%s", err.Error())
 		return false
 	}
-	return true
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(time.Second))
+	if _, err = conn.Write([]byte{5, 1, 0}); err != nil {
+		return false
+	}
+	var reply [2]byte
+	_, err = io.ReadFull(conn, reply[:])
+	return err == nil && reply == [2]byte{5, 0}
+}
+
+//export geoIPDate
+func geoIPDate(path *C.char) C.longlong {
+	return C.longlong(databaseEpoch(C.GoString(path)))
+}
+
+func databaseEpoch(path string) (epoch int64) {
+	// Invalid input from a custom mirror must never replace the working DB.
+	defer func() {
+		if recover() != nil {
+			epoch = 0
+		}
+	}()
+	db, err := geoip2.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer db.Close()
+	record, err := db.Country(net.ParseIP("114.114.114.114"))
+	if err != nil || record.Country.IsoCode != "CN" {
+		return 0
+	}
+	epoch = int64(db.Metadata().BuildEpoch)
+	if epoch > time.Now().Add(24*time.Hour).Unix() {
+		return 0
+	}
+	return epoch
 }
 
 //export clash_getCountryForIp

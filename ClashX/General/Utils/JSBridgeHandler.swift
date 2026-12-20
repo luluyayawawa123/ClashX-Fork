@@ -19,7 +19,7 @@ class JsBridgeUtil {
         }
 
         bridge.registerHandler("setSystemProxy") { anydata, responseCallback in
-            if let enable = anydata as? Bool {
+            if let enable = anydata as? Bool, !TunnelManager.shared.busyOrActive, TunnelManager.shared.ready {
                 ConfigManager.shared.proxyPortAutoSet = enable
                 if enable {
                     SystemProxyManager.shared.saveProxy()
